@@ -37,17 +37,19 @@ def crear_inspeccion(data: InspeccionCreate):
             linea_transportista,
             numero_caja,
             numero_economico,
+            numero_precinto,
             tipo,
             ejes,
-            auditor_yarda,
-            comentarios_entrada,
-            comentarios_salida,
             danos,
+            auditor_yarda,
+            firma_op_e,
+            firma_ay_e,
+            comentarios_entrada,
             imagen_danos,
             imagen_conductor,
             inspeccion
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
         RETURNING id, creado_en;
     """
 
@@ -65,12 +67,14 @@ def crear_inspeccion(data: InspeccionCreate):
                         data.linea_transportista,
                         data.numero_caja,
                         data.numero_economico,
+                        data.numero_precinto,
                         data.tipo,
                         data.ejes,
+                        data.danos,
                         data.auditor_yarda,
                         data.comentarios_entrada,
-                        data.comentarios_salida,
-                        data.danos,
+                        data.firma_op_e,
+                        data.firma_ay_e,
                         data.imagen_danos,
                         data.imagen_conductor,
                         inspeccion_json,
@@ -95,8 +99,7 @@ def listar_inspecciones(limite: int = 20, caja: Optional[str] = None):
             with conn.cursor() as cur:
                 if caja and caja.strip():
                     query = """
-                        SELECT id, linea_transportista, numero_caja, numero_economico,
-                               tipo, ejes, auditor_yarda, creado_en, editado_en, danos
+                        SELECT *
                         FROM inspecciones_caja
                         WHERE numero_caja ILIKE %s
                         ORDER BY creado_en DESC
@@ -105,8 +108,7 @@ def listar_inspecciones(limite: int = 20, caja: Optional[str] = None):
                     cur.execute(query, (f"%{caja.strip()}%", limite))
                 else:
                     query = """
-                        SELECT id, linea_transportista, numero_caja, numero_economico,
-                               tipo, ejes, auditor_yarda, creado_en, editado_en, danos
+                        SELECT *
                         FROM inspecciones_caja
                         ORDER BY creado_en DESC
                         LIMIT %s;
@@ -123,10 +125,7 @@ from models import InspeccionCreate, InspeccionUpdate
 @app.get("/api/inspecciones/{inspeccion_id}")
 def obtener_inspeccion(inspeccion_id: int):
     query = """
-        SELECT id, linea_transportista, numero_caja, numero_economico,
-               tipo, ejes, auditor_yarda, comentarios_entrada,
-               comentarios_salida, danos, imagen_danos, imagen_conductor,
-               inspeccion, creado_en
+        SELECT *
         FROM inspecciones_caja
         WHERE id = %s;
     """
@@ -151,10 +150,13 @@ def obtener_inspeccion(inspeccion_id: int):
 def actualizar_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
     query = """
         UPDATE inspecciones_caja
-        SET comentarios_salida = %s,
+        SET numero_economico_s = %s,
+            comentarios_salida = %s,
+            firma_op_s = %s,
+            firma_ay_s = %s,
+            danos = %s
             inspeccion = %s::jsonb,
             editado_en = NOW(),
-            danos = %s
         WHERE id = %s
         RETURNING id;
     """
@@ -169,8 +171,10 @@ def actualizar_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
                     query,
                     (
                         data.comentarios_salida,
+                        data.firma_op_s,
+                        data.firma_ay_s,
+                        data.danos, 
                         inspeccion_json,
-                        data.danos,
                         inspeccion_id,
                     ),
                 )

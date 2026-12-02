@@ -9,19 +9,24 @@ class InspeccionCreate(BaseModel):
     linea_transportista: str
     numero_caja: str
     numero_economico: str
+    numero_precinto: str
     tipo: str = Field(..., max_length=3)
     ejes: bool = True
+    danos: bool = False
     auditor_yarda: str
     comentarios_entrada: Optional[str] = ""
-    comentarios_salida: Optional[str] = ""
-    danos: bool = False
+    firma_op_e: Optional[str] = None
+    firma_ay_e: Optional[str] = None
     imagen_danos: List[str] = []
     imagen_conductor: Optional[str] = None
-    # Valida que inspeccion sea un diccionario con las secciones y listas de entrada/salida
     inspeccion: Dict[str, List[CeldaForm]]
 
 class InspeccionUpdate(BaseModel):
+    numero_economico_s: str
+    numero_precinto: str
     comentarios_salida: Optional[str] = ""
+    firma_op_s: Optional[str] = None
+    firma_ay_s: Optional[str] = None
     danos: bool = False
     imagen_danos: Optional[List[str]] = None
     inspeccion: Dict[str, List[CeldaForm]]
