@@ -153,7 +153,8 @@ def actualizar_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
         UPDATE inspecciones_caja
         SET comentarios_salida = %s,
             inspeccion = %s::jsonb,
-            editado_en = NOW()
+            editado_en = NOW(),
+            danos = %s
         WHERE id = %s
         RETURNING id;
     """
@@ -166,7 +167,12 @@ def actualizar_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
             with conn.cursor() as cur:
                 cur.execute(
                     query,
-                    (data.comentarios_salida, inspeccion_json, inspeccion_id),
+                    (
+                        data.comentarios_salida,
+                        inspeccion_json,
+                        data.danos,
+                        inspeccion_id,
+                    ),
                 )
                 actualizado = cur.fetchone()
                 conn.commit()
@@ -179,4 +185,3 @@ def actualizar_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-
