@@ -96,7 +96,7 @@ def listar_inspecciones(limite: int = 20, caja: Optional[str] = None):
                 if caja and caja.strip():
                     query = """
                         SELECT id, linea_transportista, numero_caja, numero_economico,
-                               tipo, ejes, auditor_yarda, creado_en, danos
+                               tipo, ejes, auditor_yarda, creado_en, editado_en, danos
                         FROM inspecciones_caja
                         WHERE numero_caja ILIKE %s
                         ORDER BY creado_en DESC
@@ -106,7 +106,7 @@ def listar_inspecciones(limite: int = 20, caja: Optional[str] = None):
                 else:
                     query = """
                         SELECT id, linea_transportista, numero_caja, numero_economico,
-                               tipo, ejes, auditor_yarda, creado_en, danos
+                               tipo, ejes, auditor_yarda, creado_en, editado_en, danos
                         FROM inspecciones_caja
                         ORDER BY creado_en DESC
                         LIMIT %s;
@@ -152,7 +152,8 @@ def actualizar_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
     query = """
         UPDATE inspecciones_caja
         SET comentarios_salida = %s,
-            inspeccion = %s::jsonb
+            inspeccion = %s::jsonb,
+            editado_en = NOW()
         WHERE id = %s
         RETURNING id;
     """
