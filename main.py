@@ -72,9 +72,9 @@ def crear_inspeccion(data: InspeccionCreate):
                         data.ejes,
                         data.danos,
                         data.auditor_yarda,
-                        data.comentarios_entrada,
                         data.firma_op_e,
                         data.firma_ay_e,
+                        data.comentarios_entrada,
                         data.imagen_danos,
                         data.imagen_conductor,
                         inspeccion_json,
@@ -154,9 +154,9 @@ def actualizar_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
             comentarios_salida = %s,
             firma_op_s = %s,
             firma_ay_s = %s,
-            danos = %s
+            danos = %s,
             inspeccion = %s::jsonb,
-            editado_en = NOW(),
+            editado_en = NOW()
         WHERE id = %s
         RETURNING id;
     """
