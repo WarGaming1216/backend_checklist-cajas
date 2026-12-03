@@ -170,6 +170,7 @@ def actualizar_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
                 cur.execute(
                     query,
                     (
+                        data.numero_economico_s,
                         data.comentarios_salida,
                         data.firma_op_s,
                         data.firma_ay_s,
