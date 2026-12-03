@@ -23,7 +23,6 @@ class InspeccionCreate(BaseModel):
 
 class InspeccionUpdate(BaseModel):
     numero_economico_s: str
-    numero_precinto: str
     comentarios_salida: Optional[str] = ""
     firma_op_s: Optional[str] = None
     firma_ay_s: Optional[str] = None
