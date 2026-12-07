@@ -1,45 +1,56 @@
 # Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
 
-# dependencies
-node_modules/
+# Byte-compiled / optimized / DLL files
+/__pycache__
+*.py[cod]
+*$py.class
 
-# Expo
-.expo/
-dist/
-web-build/
-expo-env.d.ts
+# C extensions
+*.so
 
-# Native
-.kotlin/
-*.orig.*
-*.jks
-*.p8
-*.p12
-*.key
-*.mobileprovision
-
-# Metro
-.metro-health-check*
-
-# debug
-npm-debug.*
-yarn-debug.*
-yarn-error.*
-
-# macOS
-.DS_Store
-*.pem
-
-# local env files
+# Virtual environments
 .env
-.env*.local
-.npmrc
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+.python-version
+.conda/
 
-# typescript
-*.tsbuildinfo
+# Environment variables & secrets
+.env.*
+!.env.example
+*.pem
+*.key
 
-example
+# Testing & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
 
-# generated native folders
-/ios
-/android
+# Linters / type checkers / formatters
+.ruff_cache/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Build / packaging artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Generated PDFs / temporary exports
+*.pdf
+tmp/
+temp/
+
+# IDEs & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

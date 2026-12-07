@@ -1,9 +1,11 @@
 from pydantic import BaseModel, Field
 from typing import Dict, List, Optional
 
+
 class CeldaForm(BaseModel):
     entrada: str = Field(..., max_length=5)
     salida: str = Field(..., max_length=5)
+
 
 class InspeccionCreate(BaseModel):
     linea_transportista: str
@@ -18,14 +20,17 @@ class InspeccionCreate(BaseModel):
     firma_op_e: Optional[str] = None
     firma_ay_e: Optional[str] = None
     imagen_danos: List[str] = []
-    imagen_conductor: Optional[str] = None
     inspeccion: Dict[str, List[CeldaForm]]
+    editado_por: Optional[str] = ""
+
 
 class InspeccionUpdate(BaseModel):
     numero_economico_s: str
     comentarios_salida: Optional[str] = ""
     firma_op_s: Optional[str] = None
     firma_ay_s: Optional[str] = None
+    imagen_conductor: Optional[str] = None
     danos: bool = False
     imagen_danos: Optional[List[str]] = None
     inspeccion: Dict[str, List[CeldaForm]]
+    salida_por: str
