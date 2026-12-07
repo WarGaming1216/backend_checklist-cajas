@@ -29,7 +29,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-DATABASE_URL = os.getenv("DATABASE_URL_LOCAL")
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 ZONA_LOCAL = ZoneInfo("America/Mexico_City")
 
@@ -227,7 +227,7 @@ def listar_inspecciones(
 
     if caja and caja.strip():
         condiciones.append("numero_caja ILIKE %s")
-        valores.append(f"%{caja.strip()}%")
+        valores.append(f"{caja.strip()}%")
 
     if proveedor:
         condiciones.append("linea transportista ILIKE %s")
