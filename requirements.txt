@@ -4,3 +4,5 @@ psycopg[binary]==3.2.10
 pydantic
 python-dotenv
 reportlab
+cloudinary
+python_multipart

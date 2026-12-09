@@ -7,6 +7,14 @@ class CeldaForm(BaseModel):
     salida: str = Field(..., max_length=5)
 
 
+class FotoDanoItem(BaseModel):
+    url: str
+    public_id: Optional[str] = None
+    seccionKey: Optional[str] = None
+    itemNombre: Optional[str] = None
+    momento: Optional[str] = None
+
+
 class InspeccionCreate(BaseModel):
     linea_transportista: str
     numero_caja: str
@@ -19,7 +27,7 @@ class InspeccionCreate(BaseModel):
     comentarios_entrada: Optional[str] = ""
     firma_op_e: Optional[str] = None
     firma_ay_e: Optional[str] = None
-    imagen_danos: List[str] = []
+    imagen_danos: list[FotoDanoItem | str] = []
     inspeccion: Dict[str, List[CeldaForm]]
     editado_por: Optional[str] = ""
 
@@ -29,8 +37,12 @@ class InspeccionUpdate(BaseModel):
     comentarios_salida: Optional[str] = ""
     firma_op_s: Optional[str] = None
     firma_ay_s: Optional[str] = None
+    imagen_danos: list[FotoDanoItem | str] = []
     imagen_conductor: Optional[str] = None
     danos: bool = False
-    imagen_danos: Optional[List[str]] = None
     inspeccion: Dict[str, List[CeldaForm]]
     salida_por: str
+
+
+class EliminarImagenPayload(BaseModel):
+    public_id: str
