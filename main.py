@@ -2,11 +2,13 @@ import io
 import os
 import json
 import psycopg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, File, UploadFile
+import cloudinary
+import cloudinary.uploader
 from fastapi.middleware.cors import CORSMiddleware
 from psycopg.rows import dict_row
 from dotenv import load_dotenv
-from models import InspeccionCreate, InspeccionUpdate
+from models import InspeccionCreate, InspeccionUpdate, EliminarImagenPayload
 from typing import Optional
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -497,7 +499,7 @@ def crear_inspeccion(data: InspeccionCreate):
             imagen_danos,
             inspeccion
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
         RETURNING id, creado_en;
     """
 
@@ -513,6 +515,16 @@ def crear_inspeccion(data: InspeccionCreate):
     inspeccion_json = json.dumps(
         {k: [celda.model_dump() for celda in v] for k, v in data.inspeccion.items()}
     )
+
+    imagen_danos_lista = [
+        (
+            item.model_dump()
+            if hasattr(item, "model_dump")
+            else (json.loads(item) if isinstance(item, str) else item)
+        )
+        for item in (data.imagen_danos or [])
+    ]
+    imagen_danos_json = json.dumps(imagen_danos_lista, default=str)
 
     try:
         with get_db_connection() as conn:
@@ -531,7 +543,7 @@ def crear_inspeccion(data: InspeccionCreate):
                         data.firma_op_e,
                         data.firma_ay_e,
                         data.comentarios_entrada,
-                        data.imagen_danos,
+                        imagen_danos_json,
                         inspeccion_json,
                     ),
                 )
@@ -555,6 +567,86 @@ def crear_inspeccion(data: InspeccionCreate):
         raise HTTPException(status_code=500, detail=f"Error al guardar en BD: {str(e)}")
 
 
+import os
+from dotenv import load_dotenv
+import cloudinary
+import cloudinary.uploader
+from cloudinary.utils import cloudinary_url
+
+load_dotenv()
+
+# Configuration
+cloudinary.config(
+    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
+    api_key=os.getenv("CLOUDINARY_API_KEY"),
+    api_secret=os.getenv(
+        "CLOUDINARY_SECRET_KEY"
+    ),  # Click 'View API Keys' above to copy your API secret
+    secure=True,
+)
+
+# Upload an image
+upload_result = cloudinary.uploader.upload(
+    "https://res.cloudinary.com/demo/image/upload/getting-started/shoes.jpg",
+    public_id="shoes",
+)
+print(upload_result["secure_url"])
+
+# Optimize delivery by resizing and applying auto-format and auto-quality
+optimize_url, _ = cloudinary_url("shoes", fetch_format="auto", quality="auto")
+print(optimize_url)
+
+# Transform the image: auto-crop to square aspect_ratio
+auto_crop_url, _ = cloudinary_url(
+    "shoes", width=500, height=500, crop="auto", gravity="auto"
+)
+print(auto_crop_url)
+
+
+@app.post("/api/test/upload-dano")
+async def subir_foto_prueba(file: UploadFile = File(...)):
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="El archivo debe ser una imagen.")
+
+    try:
+        resultado = cloudinary.uploader.upload(
+            file.file,
+            folder="inspecciones_caja/pruebas",
+            resource_type="image",
+        )
+        return {
+            "url": resultado.get("secure_url"),
+            "public_id": resultado.get("public_id"),
+        }
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al subir a Cloudinary: {str(e)}"
+        )
+    finally:
+        await file.close()
+
+
+@app.post("/api/uploads/dano/eliminar")
+def eliminar_foto_cloudinary(payload: EliminarImagenPayload):
+    public_id_limpio = (payload.public_id or "").strip()
+    if not public_id_limpio:
+        raise HTTPException(status_code=400, detail="public_id es requerido.")
+
+    try:
+        resultado = cloudinary.uploader.destroy(
+            public_id_limpio,
+            resource_type="image",
+        )
+        return {
+            "eliminado": resultado.get("result") in ("ok", "not found"),
+            "detalle": resultado,
+        }
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al eliminar en Cloudinary: {str(e)}"
+        )
+
+
 @app.put("/api/inspecciones/{inspeccion_id}/editar", status_code=200)
 def editar_inspeccion(inspeccion_id: int, data: InspeccionCreate):
     query_anterior = """
@@ -576,7 +668,7 @@ def editar_inspeccion(inspeccion_id: int, data: InspeccionCreate):
             firma_op_e = %s,
             firma_ay_e = %s,
             comentarios_entrada = %s,
-            imagen_danos = %s,
+            imagen_danos = %s::jsonb,
             inspeccion = %s::jsonb,
             editado_por = %s
         WHERE id = %s
@@ -599,6 +691,16 @@ def editar_inspeccion(inspeccion_id: int, data: InspeccionCreate):
         {k: [celda.model_dump() for celda in v] for k, v in data.inspeccion.items()},
         default=str,
     )
+
+    imagen_danos_lista = [
+        (
+            item.model_dump()
+            if hasattr(item, "model_dump")
+            else (json.loads(item) if isinstance(item, str) else item)
+        )
+        for item in (data.imagen_danos or [])
+    ]
+    imagen_danos_json = json.dumps(imagen_danos_lista, default=str)
 
     try:
         with get_db_connection() as conn:
@@ -627,7 +729,7 @@ def editar_inspeccion(inspeccion_id: int, data: InspeccionCreate):
                         data.firma_op_e,
                         data.firma_ay_e,
                         data.comentarios_entrada,
-                        data.imagen_danos,
+                        imagen_danos_json,
                         inspeccion_json,
                         usuario_edicion,
                         inspeccion_id,
@@ -661,6 +763,7 @@ def salida_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
             comentarios_salida = %s,
             firma_op_s = %s,
             firma_ay_s = %s,
+            imagen_danos = %s::jsonb,
             imagen_conductor = %s,
             danos = %s,
             inspeccion = %s::jsonb,
@@ -682,6 +785,16 @@ def salida_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
         {k: [celda.model_dump() for celda in v] for k, v in data.inspeccion.items()}
     )
 
+    imagen_danos_lista = [
+        (
+            item.model_dump()
+            if hasattr(item, "model_dump")
+            else (json.loads(item) if isinstance(item, str) else item)
+        )
+        for item in (data.imagen_danos or [])
+    ]
+    imagen_danos_json = json.dumps(imagen_danos_lista, default=str)
+
     try:
         with get_db_connection() as conn:
             with conn.cursor() as cur:
@@ -692,6 +805,7 @@ def salida_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
                         data.comentarios_salida,
                         data.firma_op_s,
                         data.firma_ay_s,
+                        imagen_danos_json,
                         data.imagen_conductor,
                         data.danos,
                         inspeccion_json,
