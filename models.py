@@ -7,6 +7,10 @@ class CeldaForm(BaseModel):
     salida: str = Field(..., max_length=5)
 
 
+class Modulos(BaseModel):
+    nombre: str
+
+
 class FotoDanoItem(BaseModel):
     url: str
     public_id: Optional[str] = None
@@ -46,3 +50,19 @@ class InspeccionUpdate(BaseModel):
 
 class EliminarImagenPayload(BaseModel):
     public_id: str
+
+
+class Login(BaseModel):
+    username: str
+    password: str
+
+
+class Register(Login):
+    rol: str
+    modulos: list[Modulos]
+    creado_por: str
+
+
+class Forgot(BaseModel):
+    id: int
+    password: str

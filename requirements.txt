@@ -6,3 +6,4 @@ python-dotenv
 reportlab
 cloudinary
 python_multipart
+bcrypt

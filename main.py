@@ -1,22 +1,26 @@
-import io
 import os
+import math
 import json
 import psycopg
-from fastapi import FastAPI, HTTPException, File, UploadFile
 import cloudinary
 import cloudinary.uploader
+from fastapi import Query
+from fastapi import FastAPI, HTTPException, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from psycopg.rows import dict_row
 from dotenv import load_dotenv
-from models import InspeccionCreate, InspeccionUpdate, EliminarImagenPayload
+from models import (
+    InspeccionCreate,
+    InspeccionUpdate,
+    EliminarImagenPayload,
+    Login,
+    Register,
+    Forgot,
+)
 from typing import Optional
 from datetime import datetime
-from zoneinfo import ZoneInfo
-from fastapi.responses import StreamingResponse
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import letter
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from auth.auth_utils import verificar_secreto, hashear_secreto
+from export.pdf import exportar_pdf
 
 load_dotenv()
 
@@ -31,148 +35,75 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-DATABASE_URL = os.getenv("DATABASE_URL")
+# Cloudinary configuration
+cloudinary.config(
+    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
+    api_key=os.getenv("CLOUDINARY_API_KEY"),
+    api_secret=os.getenv("CLOUDINARY_SECRET_KEY"),
+    secure=True,
+)
 
-ZONA_LOCAL = ZoneInfo("America/Mexico_City")
+DATABASE_URL = os.getenv("DATABASE_URL_LOCAL")
 
 
 def get_db_connection():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
 
 
-SECCIONES_META = [
-    (
-        "frontal",
-        "ESTRUCTURA FRONTAL",
-        [
-            "1.- Gomitas",
-            "2.- Manitas (azul y roja)",
-            "3.- Mangueras de entrada (azul y roja)",
-            "4.- Hembra y base 7 líneas",
-            "5.- Paneles",
-            "6.- Poste esquinero izquierdo",
-            "7.- Poste esquinero derecho",
-            "8.- Borda frontal superior",
-            "9.- Plafones superior de cuartos",
-            "10.- Otros",
-        ],
-    ),
-    (
-        "lateral_izq",
-        "ESTRUCTURA LATERAL IZQUIERDA",
-        [
-            "1.- Paneles",
-            "2.- Postes",
-            "3.- Cejas de Toldo",
-            "4.- Borda superior",
-            "5.- Borda inferior",
-            "6.- Plafon direccional y base",
-            "7.- Plafon ABS y cuartos",
-            "8.- Otros",
-        ],
-    ),
-    (
-        "trasera",
-        "ESTRUCTURA TRASERA",
-        [
-            "1.- Base porta, candado y maroma",
-            "2.- Base de bisagras",
-            "3.- Bisagras",
-            "4.- Estribo y soportes",
-            "5.- Plafoneras",
-            "6.- Plafones inferiores, direccional y stop",
-            "7.- Gancho Tiron (placa, tornillería y chamber)",
-            "8.- Otros",
-        ],
-    ),
-    (
-        "lateral_der",
-        "ESTRUCTURA LATERAL DERECHA",
-        [
-            "1.- Paneles",
-            "2.- Postes",
-            "3.- Cejas de Toldo",
-            "4.- Borda superior",
-            "5.- Borda inferior",
-            "6.- Plafon direccional y base",
-            "7.- Plafon ABS y cuartos",
-            "8.- Otros",
-        ],
-    ),
-    (
-        "inferior_sus",
-        "ESTRUCTURA INFERIOR Y SUSPENSIÓN",
-        [
-            "1.- Placa de enganche y perno rey",
-            "2.- Manivela y punto de soldadura en tornillo",
-            "3.- Loderas y base de loderas",
-            "4.- Llantas",
-            "5.- Otros",
-        ],
-    ),
-    (
-        "servicios",
-        "SERVICIOS",
-        [
-            "1.- Revisión general en frenos (luces/cableado)",
-        ],
-    ),
-]
-
-MESES_ES = {
-    1: "ene",
-    2: "feb",
-    3: "mar",
-    4: "abr",
-    5: "may",
-    6: "jun",
-    7: "jul",
-    8: "ago",
-    9: "sep",
-    10: "oct",
-    11: "nov",
-    12: "dic",
-}
-
-
-def formatear_fecha_corta(valor, incluir_hora: bool = True) -> str:
-    if not valor:
-        return "-"
-
-    if isinstance(valor, str):
-        try:
-            dt = datetime.fromisoformat(valor.replace("Z", "+00:00"))
-        except ValueError:
-            return valor
-    elif isinstance(valor, datetime):
-        dt = valor
-    else:
-        return str(valor)
-
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=ZONA_LOCAL)
-    else:
-        dt = dt.astimezone(ZONA_LOCAL)
-
-    mes_str = MESES_ES.get(dt.month, "")
-    fecha_base = f"{dt.day:02d}-{mes_str}-{dt.strftime('%y')}"
-
-    if incluir_hora:
-        return f"{fecha_base} {dt.strftime('%H:%M')}"
-    return fecha_base
-
-
-def formatear_ejes(valor) -> str:
-    if isinstance(valor, bool):
-        return "Recorrieron" if valor else "No recorrieron"
-    if str(valor).lower() in ("true", "1", "si", "sí"):
-        return "Recorrieron"
-    return "No recorrieron"
-
-
 @app.get("/")
 def health_check():
     return {"status": "ok", "mensaje": "API de inspecciones activa"}
+
+
+@app.get("/api/bitacora")
+def revisar_bitacora(
+    pagina: int = Query(1, ge=1),
+    limite: int = Query(20, ge=1, le=20),
+):
+    limite_seguro = max(1, min(limite, 20))
+    offset = (pagina - 1) * limite_seguro
+
+    query_total = """
+        SELECT COUNT(*) AS total
+        FROM bitacora;
+    """
+
+    query_items = """
+        SELECT *
+        FROM bitacora
+        ORDER BY creado_el DESC, id DESC
+        LIMIT %s OFFSET %s;
+    """
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query_total)
+                fila_total = cur.fetchone()
+                total = (
+                    fila_total["total"]
+                    if isinstance(fila_total, dict)
+                    else fila_total[0]
+                )
+
+                cur.execute(query_items, (limite_seguro, offset))
+                items = cur.fetchall()
+
+        total_paginas = math.ceil(total / limite_seguro) if total > 0 else 1
+
+        return {
+            "items": items,
+            "pagina": pagina,
+            "limite": limite_seguro,
+            "total": total,
+            "total_paginas": total_paginas,
+            "tiene_anterior": pagina > 1,
+            "tiene_siguiente": pagina < total_paginas,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/api/inspecciones/entrada-pendiente")
@@ -317,163 +248,30 @@ def generar_pdf_inspeccion(inspeccion_id: int):
         if not registro:
             raise HTTPException(status_code=404, detail="Inspección no encontrada")
 
-        if not registro.get("editado_en"):
-            raise HTTPException(
-                status_code=400,
-                detail="La inspección aún no tiene salida registrada.",
+        # if not registro.get("editado_en"):
+        #     raise HTTPException(
+        #         status_code=400,
+        #         detail="La inspección aún no tiene salida registrada.",
+        #     )
+
+        raw_danos = registro.get("imagen_danos") or []
+        if isinstance(raw_danos, str):
+            raw_danos = json.loads(raw_danos)
+
+        imagen_danos_lista = [
+            (
+                item.model_dump()
+                if hasattr(item, "model_dump")
+                else (json.loads(item) if isinstance(item, str) else item)
             )
+            for item in raw_danos
+        ]
 
         inspeccion_data = registro.get("inspeccion") or {}
         if isinstance(inspeccion_data, str):
             inspeccion_data = json.loads(inspeccion_data)
 
-        buffer = io.BytesIO()
-        doc = SimpleDocTemplate(buffer, pagesize=letter, topMargin=32, bottomMargin=32)
-        styles = getSampleStyleSheet()
-        elementos = []
-
-        elementos.append(
-            Paragraph(
-                f"<b>Reporte de Inspección de Caja #{registro['id']}</b>",
-                styles["Title"],
-            )
-        )
-        elementos.append(Spacer(1, 10))
-
-        fecha_entrada_str = formatear_fecha_corta(registro.get("creado_en"))
-        fecha_salida_str = formatear_fecha_corta(registro.get("editado_en"))
-        danos_str = "SÍ" if registro.get("danos") else "NO"
-        ejes_str = formatear_ejes(registro.get("ejes"))
-
-        datos_generales = [
-            [
-                "No. de caja",
-                str(registro.get("numero_caja") or "-"),
-                "Tipo de caja",
-                str(registro.get("tipo") or "-"),
-            ],
-            [
-                "Tracto de entrada",
-                str(registro.get("numero_economico") or "-"),
-                "Tracto de salida",
-                str(registro.get("numero_economico_s") or "-"),
-            ],
-            [
-                "Línea transportista",
-                str(registro.get("linea_transportista") or "-"),
-                "No. de precinto",
-                str(registro.get("numero_precinto") or "-"),
-            ],
-            [
-                "Auditor de entrada",
-                str(registro.get("auditor_yarda") or "-"),
-                "Auditor de salida",
-                str(registro.get("salida_por") or "-"),
-            ],
-            [
-                "Recorrido de ejes",
-                ejes_str,
-                "Daños",
-                danos_str,
-            ],
-            [
-                "Fecha de entrada",
-                fecha_entrada_str,
-                "Fecha de salida",
-                fecha_salida_str,
-            ],
-        ]
-
-        tabla_general = Table(datos_generales, colWidths=[115, 155, 115, 155])
-        tabla_general.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f1f5f9")),
-                    ("BACKGROUND", (2, 0), (2, -1), colors.HexColor("#f1f5f9")),
-                    ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
-                    ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
-                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
-                    ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-                    ("PADDING", (0, 0), (-1, -1), 5),
-                ]
-            )
-        )
-        elementos.append(tabla_general)
-        elementos.append(Spacer(1, 14))
-
-        filas_checklist = [["Sección", "Elemento", "Entrada", "Salida"]]
-        for key_sec, titulo_sec, nombres_items in SECCIONES_META:
-            celdas_sec = (
-                inspeccion_data.get(key_sec)
-                if isinstance(inspeccion_data, dict)
-                else []
-            )
-            if not isinstance(celdas_sec, list):
-                celdas_sec = []
-
-            for idx, nombre_item in enumerate(nombres_items):
-                celda = (
-                    celdas_sec[idx]
-                    if idx < len(celdas_sec) and isinstance(celdas_sec[idx], dict)
-                    else {}
-                )
-                val_entrada = str(celda.get("entrada") or "-")
-                val_salida = str(celda.get("salida") or "-")
-                filas_checklist.append(
-                    [titulo_sec, nombre_item, val_entrada, val_salida]
-                )
-
-        tabla_checklist = Table(
-            filas_checklist,
-            colWidths=[155, 245, 70, 70],
-            repeatRows=1,
-        )
-        tabla_checklist.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e3a8a")),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                    ("ALIGN", (2, 1), (3, -1), "CENTER"),
-                    (
-                        "ROWBACKGROUNDS",
-                        (0, 1),
-                        (-1, -1),
-                        [colors.white, colors.HexColor("#f8fafc")],
-                    ),
-                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
-                    ("FONTSIZE", (0, 0), (-1, -1), 8),
-                    ("PADDING", (0, 0), (-1, -1), 4),
-                ]
-            )
-        )
-        elementos.append(tabla_checklist)
-
-        if registro.get("comentarios_entrada"):
-            elementos.append(Spacer(1, 10))
-            elementos.append(
-                Paragraph(
-                    f"<b>Comentarios de entrada:</b> {registro['comentarios_entrada']}",
-                    styles["Normal"],
-                )
-            )
-
-        if registro.get("comentarios_salida"):
-            elementos.append(Spacer(1, 6))
-            elementos.append(
-                Paragraph(
-                    f"<b>Comentarios de salida:</b> {registro['comentarios_salida']}",
-                    styles["Normal"],
-                )
-            )
-
-        doc.build(elementos)
-        buffer.seek(0)
-
-        headers = {
-            "Content-Disposition": f'inline; filename="inspeccion_{inspeccion_id}.pdf"'
-        }
-        return StreamingResponse(buffer, media_type="application/pdf", headers=headers)
+        return exportar_pdf(registro, inspeccion_data, imagen_danos_lista)
 
     except HTTPException:
         raise
@@ -567,43 +365,187 @@ def crear_inspeccion(data: InspeccionCreate):
         raise HTTPException(status_code=500, detail=f"Error al guardar en BD: {str(e)}")
 
 
-import os
-from dotenv import load_dotenv
-import cloudinary
-import cloudinary.uploader
-from cloudinary.utils import cloudinary_url
+@app.get("/api/auth/usuarios")
+def listar_usuarios():
+    query = """
+        SELECT id, nombre, username, rol, modulos
+        FROM usuarios
+        ORDER BY id ASC;
+    """
 
-load_dotenv()
-
-# Configuration
-cloudinary.config(
-    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
-    api_key=os.getenv("CLOUDINARY_API_KEY"),
-    api_secret=os.getenv(
-        "CLOUDINARY_SECRET_KEY"
-    ),  # Click 'View API Keys' above to copy your API secret
-    secure=True,
-)
-
-# Upload an image
-upload_result = cloudinary.uploader.upload(
-    "https://res.cloudinary.com/demo/image/upload/getting-started/shoes.jpg",
-    public_id="shoes",
-)
-print(upload_result["secure_url"])
-
-# Optimize delivery by resizing and applying auto-format and auto-quality
-optimize_url, _ = cloudinary_url("shoes", fetch_format="auto", quality="auto")
-print(optimize_url)
-
-# Transform the image: auto-crop to square aspect_ratio
-auto_crop_url, _ = cloudinary_url(
-    "shoes", width=500, height=500, crop="auto", gravity="auto"
-)
-print(auto_crop_url)
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query)
+                return cur.fetchall()
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al obtener valores de la BD: {str(e)}"
+        )
 
 
-@app.post("/api/test/upload-dano")
+@app.post("/api/auth/generar_hash")
+def generar_hash(password: str):
+    hash = hashear_secreto(password)
+    return hash
+
+
+@app.post("/api/auth/login")
+def login_usuario(payload: Login):
+    usuario_limpio = (payload.username or "").strip()
+    if not usuario_limpio or not payload.password:
+        raise HTTPException(status_code=400, detail="Usuario y contraseña requeridos.")
+
+    query = """
+        SELECT id, username, nombre, password_hash, activo
+        FROM usuarios
+        WHERE LOWER(TRIM(username)) = LOWER(%s)
+        LIMIT 1;
+    """
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query, (usuario_limpio,))
+                user = cur.fetchone()
+
+        if not user or not user.get("activo"):
+            raise HTTPException(status_code=401, detail="Credenciales inválidas.")
+
+        if not verificar_secreto(payload.password, user.get("password_hash", "")):
+            raise HTTPException(status_code=401, detail="Credenciales inválidas.")
+
+        return {
+            "id": user["id"],
+            "username": user["username"],
+            "nombre": user["nombre"],
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al iniciar sesión: {str(e)}"
+        )
+
+
+@app.post("/api/auth/register")
+def registrar_usuario(payload: Register):
+    user_limpio = (payload.username or "").strip()
+    nombre_limpio = (payload.nombre or "").strip()
+    if not user_limpio or not payload.password:
+        raise HTTPException(status_code=400, detail="Usuario y contraseña requeridos.")
+
+    hash = hashear_secreto(payload.password)
+
+    query = """
+        INSERT INTO
+        usuarios(nombre, username, password_hash, rol, modulos, creado_por)
+        VALUES(%s, %s, %s, %s, %s::jsonb, %s)
+        RETURNING id, nombre, username, rol, modulos, creado_por
+    """
+
+    modulos_list = [
+        (
+            item.model_dump()
+            if hasattr(item, "model_dump")
+            else (json.loads(item) if isinstance(item, str) else item)
+        )
+        for item in (payload.modulos or [])
+    ]
+
+    modulos_json = json.dumps(modulos_list, default=str)
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    query,
+                    (
+                        nombre_limpio,
+                        user_limpio,
+                        hash,
+                        payload.rol,
+                        modulos_json,
+                        payload.creado_por,
+                    ),
+                )
+                usuario = cur.fetchone()
+                conn.commit()
+        return usuario
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Error al registrar usuario: {str(e)}"
+        )
+
+
+@app.post("/api/auth/reset")
+def reiniciar_contrasena(payload: Forgot):
+    if not payload.password or len(payload.password.strip()) < 4:
+        raise HTTPException(
+            status_code=400,
+            detail="La contraseña debe tener al menos 4 caracteres.",
+        )
+
+    password_hash = hashear_secreto(payload.password.strip())
+
+    consulta_reseteo = """
+        SELECT id, reseteo
+        FROM usuarios
+        WHERE id = %s;
+    """
+
+    actualizar_password = """
+        UPDATE usuarios
+        SET password_hash = %s,
+            reseteo = FALSE
+        WHERE id = %s
+          AND reseteo = TRUE
+        RETURNING id;
+    """
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(consulta_reseteo, (payload.id,))
+                user = cur.fetchone()
+
+                if not user:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Usuario no encontrado.",
+                    )
+
+                if not user.get("reseteo"):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Ese usuario no está autorizado a cambiar contraseña.",
+                    )
+
+                cur.execute(actualizar_password, (password_hash, payload.id))
+                actualizado = cur.fetchone()
+
+                if not actualizado:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="No fue posible actualizar la contraseña.",
+                    )
+
+                conn.commit()
+
+        return {
+            "mensaje": "Contraseña actualizada correctamente.",
+            "id": actualizado["id"],
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error en el reinicio de contraseña: {str(e)}",
+        )
+
+
+@app.post("/api/cloudinary/upload-dano")
 async def subir_foto_prueba(file: UploadFile = File(...)):
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="El archivo debe ser una imagen.")
