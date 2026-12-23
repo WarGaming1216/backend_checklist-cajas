@@ -11,9 +11,13 @@ class Modulos(BaseModel):
     nombre: str
 
 
-class FotoDanoItem(BaseModel):
+class FotoUnica(BaseModel):
     url: str
     public_id: Optional[str] = None
+    cantidadBandas: Optional[int] = None
+
+
+class FotoDanoItem(FotoUnica):
     seccionKey: Optional[str] = None
     itemNombre: Optional[str] = None
     momento: Optional[str] = None
@@ -34,6 +38,9 @@ class InspeccionCreate(BaseModel):
     imagen_danos: list[FotoDanoItem | str] = []
     inspeccion: Dict[str, List[CeldaForm]]
     editado_por: Optional[str] = ""
+    fotoBanda: list[FotoUnica | str] = []
+    bandas: int
+    bandas_extra: Optional[int] = 0
 
 
 class InspeccionUpdate(BaseModel):
@@ -42,6 +49,7 @@ class InspeccionUpdate(BaseModel):
     firma_op_s: Optional[str] = None
     firma_ay_s: Optional[str] = None
     imagen_danos: list[FotoDanoItem | str] = []
+    bandas: list[FotoUnica | str] = []
     imagen_conductor: Optional[str] = None
     danos: bool = False
     inspeccion: Dict[str, List[CeldaForm]]
@@ -66,3 +74,8 @@ class Register(Login):
 class Forgot(BaseModel):
     id: int
     password: str
+
+
+class ActualizarBandas(BaseModel):
+    nombre: str
+    bandas: int

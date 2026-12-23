@@ -112,7 +112,7 @@ def _construir_tarjeta_foto(
     foto: dict, max_w: float = 230, max_h: float = 150, styles=None
 ):
     url = foto.get("url")
-    item_nombre = str(foto.get("itemNombre") or "Elemento sin especificar")
+    item_nombre = str(foto.get("itemNombre") or "Bandas")
     momento_raw = str(foto.get("momento") or "").strip().lower()
     momento_str = "Salida" if momento_raw == "salida" else "Entrada"
 
@@ -150,10 +150,26 @@ def exportar_pdf(
     registro: dict,
     inspeccion_data: any,
     imagen_danos_lista: list | None = None,
+    imagen_banda_lista: list | None = None,
 ):
     if isinstance(imagen_danos_lista, str):
         imagen_danos_lista = json.loads(imagen_danos_lista)
     fotos_danos = imagen_danos_lista or []
+
+    bandas_items = imagen_banda_lista
+    if isinstance(bandas_items, str):
+        try:
+            bandas_items = json.loads(bandas_items)
+        except Exception:
+            bandas_items = [bandas_items] if bandas_items else []
+    elif isinstance(bandas_items, dict):
+        bandas_items = [bandas_items]
+
+    primera_banda = (
+        bandas_items[0]
+        if isinstance(bandas_items, list) and len(bandas_items) > 0
+        else None
+    )
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=letter, topMargin=32, bottomMargin=32)
@@ -173,6 +189,10 @@ def exportar_pdf(
     danos_str = "SÍ" if registro.get("danos") else "NO"
     ejes_str = formatear_ejes(registro.get("ejes"))
     color_ejes = COLORES_EJES.get(ejes_str)
+    bandas = registro.get("bandas")
+    bandas_extra = (
+        registro.get("bandas_extra") if registro.get("bandas_extra") != None else "0"
+    )
 
     datos_generales = [
         [
@@ -211,6 +231,7 @@ def exportar_pdf(
             "Fecha de salida",
             fecha_salida_str,
         ],
+        ["Bandas en ingreso", bandas, "Bandas extra", bandas_extra],
     ]
 
     estilos_general = [
@@ -376,6 +397,46 @@ def exportar_pdf(
                 )
             )
             elementos.append(tabla_fotos)
+            elementos.append(Spacer(1, 12))
+
+    if primera_banda:
+        if isinstance(primera_banda, str):
+            foto_dict = {"url": primera_banda}
+        elif isinstance(primera_banda, dict):
+            foto_dict = primera_banda
+        else:
+            foto_dict = {}
+
+        url_banda = foto_dict.get("url")
+
+        if url_banda:
+            elementos.append(Spacer(1, 16))
+            elementos.append(
+                Paragraph("<b>Evidencia fotográfica de bandas</b>", styles["Heading2"])
+            )
+            elementos.append(Spacer(1, 6))
+
+            tarjeta = _construir_tarjeta_foto(
+                foto_dict, max_w=235, max_h=145, styles=styles
+            )
+            # Misma estructura de 2 columnas que usas en daños (segunda celda vacía)
+            fila_imgs = [tarjeta[0][0], Spacer(1, 1)]
+            fila_desc = [tarjeta[1][0], Spacer(1, 1)]
+
+            tabla_banda = Table([fila_imgs, fila_desc], colWidths=[265, 265])
+            tabla_banda.setStyle(
+                TableStyle(
+                    [
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                    ]
+                )
+            )
+            elementos.append(tabla_banda)
             elementos.append(Spacer(1, 12))
 
     doc.build(elementos)

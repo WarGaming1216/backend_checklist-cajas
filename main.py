@@ -1,6 +1,7 @@
 import os
 import math
 import json
+import logging
 import psycopg
 import cloudinary
 import cloudinary.uploader
@@ -16,6 +17,7 @@ from models import (
     Login,
     Register,
     Forgot,
+    ActualizarBandas,
 )
 from typing import Optional
 from datetime import datetime
@@ -43,7 +45,9 @@ cloudinary.config(
     secure=True,
 )
 
-DATABASE_URL = os.getenv("DATABASE_URL_LOCAL")
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+logger = logging.getLogger(__name__)
 
 
 def get_db_connection():
@@ -106,6 +110,139 @@ def revisar_bitacora(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.get("/api/bitacora/bandas")
+def bitacora_bandas(
+    pagina: int = Query(1, ge=1),
+    limite: int = Query(20, ge=1, le=20),
+    linea: Optional[str] = None,
+):
+    limite_seguro = max(1, min(limite, 20))
+    offset = (pagina - 1) * limite_seguro
+
+    condiciones = []
+    valores = []
+
+    if linea:
+        condiciones.append("nombre = %s")
+        valores.append(f"{linea.strip()}")
+
+    where_sql = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
+
+    query_total = f"""
+        SELECT COUNT(*) AS total
+        FROM lineas_transportistas
+        {where_sql};
+    """
+
+    query = f"""
+        SELECT *
+        FROM lineas_transportistas
+        {where_sql}
+        ORDER BY modificado_el DESC, id DESC
+        LIMIT %s OFFSET %s;
+    """
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query_total, tuple(valores))
+                fila_total = cur.fetchone()
+                total = (
+                    fila_total["total"]
+                    if isinstance(fila_total, dict)
+                    else fila_total[0]
+                )
+
+                cur.execute(
+                    query,
+                    (*valores, limite_seguro, offset),
+                )
+                items = cur.fetchall()
+        total_paginas = math.ceil(total / limite_seguro) if total > 0 else 1
+
+        return {
+            "items": items,
+            "pagina": pagina,
+            "limite": limite_seguro,
+            "total": total,
+            "total_paginas": total_paginas,
+            "tiene_anterior": pagina > 1,
+            "tiene_siguiente": pagina < total_paginas,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/bitacora/bandas")
+def actualizar_bandas(data: ActualizarBandas):
+    query_prev = """
+        SELECT bandas
+        FROM lineas_transportistas
+        WHERE nombre = %s
+        ORDER BY modificado_el DESC, id DESC
+        LIMIT 1
+    """
+
+    query_insert = """
+        INSERT INTO lineas_transportistas (nombre, bandas, operacion, num_caja)
+        VALUES (%s, %s, '', 'ACTUALIZADO')
+        RETURNING id
+    """
+
+    query_bitacora = """
+        INSERT INTO bitacora (evento, creado_por, estado_anterior)
+        VALUES (%s, %s, %s::jsonb)
+    """
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                # 1. Leer estado anterior ANTES de insertar
+                cur.execute(query_prev, (data.nombre,))
+                fila_prev = cur.fetchone()
+
+                if fila_prev is None:
+                    bandas_anterior = None
+                elif isinstance(fila_prev, dict):
+                    bandas_anterior = fila_prev.get("bandas")
+                else:
+                    bandas_anterior = fila_prev[0]
+
+                # 2. Insertar nuevo registro
+                cur.execute(query_insert, (data.nombre, data.bandas))
+                nuevo = cur.fetchone()
+                nuevo_id = nuevo["id"] if isinstance(nuevo, dict) else nuevo[0]
+
+                # 3. Guardar snapshot JSONB en bitácora
+                estado_anterior_json = json.dumps(
+                    {"bandas": bandas_anterior}, default=str
+                )
+                cur.execute(
+                    query_bitacora,
+                    ("ACTUALIZACIÓN", "prueba", estado_anterior_json),
+                )
+
+            conn.commit()
+
+        return {"message": "Actualización exitosa", "id": nuevo_id}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(
+            "Error en POST /api/bitacora/bandas para nombre=%s bandas=%s",
+            data.nombre,
+            data.bandas,
+        )
+        detalle = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error al actualizar bandas: {detalle}",
+        )
+
+
 @app.get("/api/inspecciones/entrada-pendiente")
 def verificar_entrada_pendiente(caja: str):
     caja_limpia = (caja or "").strip()
@@ -116,7 +253,7 @@ def verificar_entrada_pendiente(caja: str):
         SELECT id, numero_caja, creado_en, auditor_yarda, numero_economico
         FROM inspecciones_caja
         WHERE UPPER(TRIM(numero_caja)) = UPPER(%s)
-          AND editado_en IS NULL
+          AND salida_en IS NULL
         ORDER BY creado_en DESC;
     """
 
@@ -154,9 +291,9 @@ def listar_inspecciones(
     valores = []
 
     if estado_limpio == "entradas":
-        condiciones.append("editado_en IS NULL")
+        condiciones.append("salida_en IS NULL")
     else:
-        condiciones.append("editado_en IS NOT NULL")
+        condiciones.append("salida_en IS NOT NULL")
 
     if caja and caja.strip():
         condiciones.append("numero_caja ILIKE %s")
@@ -185,7 +322,7 @@ def listar_inspecciones(
         valores.append(dt_fin)
 
     where_sql = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
-    orden_sql = "creado_en DESC" if estado_limpio == "entradas" else "editado_en DESC"
+    orden_sql = "creado_en DESC" if estado_limpio == "entradas" else "salida_en DESC"
 
     query = f"""
         SELECT *
@@ -248,12 +385,6 @@ def generar_pdf_inspeccion(inspeccion_id: int):
         if not registro:
             raise HTTPException(status_code=404, detail="Inspección no encontrada")
 
-        # if not registro.get("editado_en"):
-        #     raise HTTPException(
-        #         status_code=400,
-        #         detail="La inspección aún no tiene salida registrada.",
-        #     )
-
         raw_danos = registro.get("imagen_danos") or []
         if isinstance(raw_danos, str):
             raw_danos = json.loads(raw_danos)
@@ -267,11 +398,26 @@ def generar_pdf_inspeccion(inspeccion_id: int):
             for item in raw_danos
         ]
 
+        raw_bandas = registro.get("foto_banda") or []
+        if isinstance(raw_bandas, str):
+            raw_bandas = json.loads(raw_bandas)
+
+        imagen_banda_lista = [
+            (
+                item.model_dump()
+                if hasattr(item, "model_dump")
+                else (json.loads(item) if isinstance(item, str) else item)
+            )
+            for item in raw_bandas
+        ]
+
         inspeccion_data = registro.get("inspeccion") or {}
         if isinstance(inspeccion_data, str):
             inspeccion_data = json.loads(inspeccion_data)
 
-        return exportar_pdf(registro, inspeccion_data, imagen_danos_lista)
+        return exportar_pdf(
+            registro, inspeccion_data, imagen_danos_lista, imagen_banda_lista
+        )
 
     except HTTPException:
         raise
@@ -281,6 +427,8 @@ def generar_pdf_inspeccion(inspeccion_id: int):
 
 @app.post("/api/inspecciones", status_code=201)
 def crear_inspeccion(data: InspeccionCreate):
+    bandas_extra = data.bandas_extra or 0
+
     query = """
         INSERT INTO inspecciones_caja (
             linea_transportista,
@@ -295,21 +443,33 @@ def crear_inspeccion(data: InspeccionCreate):
             firma_ay_e,
             comentarios_entrada,
             imagen_danos,
-            inspeccion
+            inspeccion,
+            foto_banda,
+            bandas,
+            bandas_extra
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s)
         RETURNING id, creado_en;
     """
 
-    queryB = """
-        INSERT INTO bitacora(
-            evento,
-            creado_por
-        )
-        VALUES (%s, %s)
+    query_bitacora = """
+        INSERT INTO bitacora (evento, creado_por)
+        VALUES (%s, %s);
     """
 
-    # Convertimos el diccionario de Pydantic a texto JSON para PostgreSQL
+    query_ultima_banda = """
+        SELECT bandas
+        FROM lineas_transportistas
+        WHERE nombre = %s
+        ORDER BY modificado_el DESC, id DESC
+        LIMIT 1
+    """
+
+    query_mov_banda = """
+        INSERT INTO lineas_transportistas (nombre, bandas, operacion, num_caja)
+        VALUES (%s, %s, %s, %s);
+    """
+
     inspeccion_json = json.dumps(
         {k: [celda.model_dump() for celda in v] for k, v in data.inspeccion.items()}
     )
@@ -323,6 +483,16 @@ def crear_inspeccion(data: InspeccionCreate):
         for item in (data.imagen_danos or [])
     ]
     imagen_danos_json = json.dumps(imagen_danos_lista, default=str)
+
+    bandas_lista = [
+        (
+            item.model_dump()
+            if hasattr(item, "model_dump")
+            else (json.loads(item) if isinstance(item, str) else item)
+        )
+        for item in (data.fotoBanda or [])
+    ]
+    foto_bandas_json = json.dumps(bandas_lista, default=str)
 
     try:
         with get_db_connection() as conn:
@@ -343,24 +513,69 @@ def crear_inspeccion(data: InspeccionCreate):
                         data.comentarios_entrada,
                         imagen_danos_json,
                         inspeccion_json,
+                        foto_bandas_json,
+                        data.bandas,
+                        data.bandas_extra,
                     ),
                 )
                 nuevo_registro = cur.fetchone()
-                cur.execute(
-                    queryB,
-                    (
-                        "ENTRADA",
-                        data.auditor_yarda,
-                    ),
-                )
+
+                # Determinar movimiento de bandas (excluyente con if / elif)
+                delta_bandas = None
+                operacion = None
+
+                if bandas_extra > 0:
+                    delta_bandas = bandas_extra
+                    operacion = "+"
+                elif data.bandas < 2:
+                    delta_bandas = -(2 - data.bandas)
+                    operacion = "-"
+
+                if operacion is not None:
+                    cur.execute(query_ultima_banda, (data.linea_transportista,))
+                    fila_banda = cur.fetchone()
+
+                    if fila_banda is None:
+                        bandas_prev = 0
+                    elif isinstance(fila_banda, dict):
+                        bandas_prev = int(fila_banda["bandas"] or 0)
+                    else:
+                        bandas_prev = int(fila_banda[0] or 0)
+
+                    bandas_res = bandas_prev + delta_bandas
+
+                    cur.execute(
+                        query_mov_banda,
+                        (
+                            data.linea_transportista,
+                            bandas_res,
+                            operacion,
+                            data.numero_caja,
+                        ),
+                    )
+
+                cur.execute(query_bitacora, ("ENTRADA", data.auditor_yarda))
                 conn.commit()
+
+        nuevo_id = (
+            nuevo_registro["id"]
+            if isinstance(nuevo_registro, dict)
+            else nuevo_registro[0]
+        )
+        creado_en = (
+            nuevo_registro["creado_en"]
+            if isinstance(nuevo_registro, dict)
+            else nuevo_registro[1]
+        )
 
         return {
             "mensaje": "Inspección guardada correctamente",
-            "id": nuevo_registro["id"],
-            "creado_en": nuevo_registro["creado_en"],
+            "id": nuevo_id,
+            "creado_en": creado_en,
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error al guardar en BD: {str(e)}")
 
@@ -612,7 +827,8 @@ def editar_inspeccion(inspeccion_id: int, data: InspeccionCreate):
             comentarios_entrada = %s,
             imagen_danos = %s::jsonb,
             inspeccion = %s::jsonb,
-            editado_por = %s
+            editado_por = %s,
+            editado_en = now()
         WHERE id = %s
         RETURNING id;
     """
@@ -626,7 +842,7 @@ def editar_inspeccion(inspeccion_id: int, data: InspeccionCreate):
         VALUES (%s, %s, %s::jsonb);
     """
 
-    usuario_edicion = getattr(data, "editado_por", None) or data.editado_por
+    usuario_edicion = getattr(data, "editado_por", None) or data.auditor_yarda
 
     # Convertimos el diccionario de Pydantic a texto JSON para PostgreSQL
     inspeccion_json = json.dumps(
@@ -706,11 +922,12 @@ def salida_inspeccion(inspeccion_id: int, data: InspeccionUpdate):
             firma_op_s = %s,
             firma_ay_s = %s,
             imagen_danos = %s::jsonb,
+            bandas = %s::jsonb,
             imagen_conductor = %s,
             danos = %s,
             inspeccion = %s::jsonb,
             salida_por = %s,
-            editado_en = NOW()
+            salida_en = NOW()
         WHERE id = %s
         RETURNING id;
     """
